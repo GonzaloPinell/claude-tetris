@@ -1,0 +1,111 @@
+name: Claude Issue Triage
+
+on:
+  issues:
+    types: [opened, reopened, edited, labeled]
+
+jobs:
+  triage:
+    # Skip runs triggered by bots (including Claude itself applying labels/comments)
+    # to avoid infinite trigger loops on the `edited`/`labeled` events.
+    if: ${{ github.event.sender.type != 'Bot' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Run Claude issue triage
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          claude_args: '--allowed-tools "Bash(gh:*)"'
+          prompt: |
+            You are triaging GitHub issue #${{ github.event.issue.number }}
+            in repository ${{ github.repository }}. This is a vanilla-JS Tetris
+            game (see CLAUDE.md for architecture: board model, PIECES, collide,
+            rotateCW/tryRotate wall kicks, the requestAnimationFrame loop,
+            lockPiece -> merge -> clearLines -> spawn pipeline, ghost piece,
+            rendering, and input handling — all in game.js, driven by index.html
+            and style.css).
+
+            Read the issue with:
+              gh issue view ${{ github.event.issue.number }} --json title,body,comments
+
+            Read whichever of game.js, index.html, style.css, CLAUDE.md are
+            relevant to the issue so your analysis is grounded in the real code,
+            not generic guesses.
+
+            ## Task 1 — Triage comment (ENGLISH, GitHub-Flavored Markdown, concise)
+
+            Compose a comment with exactly these sections, each brief (1-3
+            sentences or a short list — no filler):
+
+              ## Summary
+              One to two sentences describing the problem or request.
+
+              ## Likely root cause
+              A concrete hypothesis tied to specific functions/lines in the
+              actual code (or "not applicable" for pure feature requests).
+
+              ## Proposed solution
+              Actionable steps or a direction for the fix/implementation.
+
+              ## Broader context
+              How this fits the existing architecture, and any side effects
+              or risks to watch for.
+
+            Prefix the comment body with the hidden marker `<!-- claude-triage -->`
+            on its own line before the `## Summary` heading.
+
+            Before posting, list existing comments:
+              gh api repos/${{ github.repository }}/issues/${{ github.event.issue.number }}/comments
+            If one already contains `<!-- claude-triage -->`, update it in place via:
+              gh api repos/${{ github.repository }}/issues/comments/<id> -X PATCH -f body='<new body>'
+            Otherwise create a new comment via:
+              gh issue comment ${{ github.event.issue.number }} --body '<new body>'
+            Only ever maintain ONE such comment per issue — never post a second one.
+
+            ## Task 2 — Labels (keep the tracker organized)
+
+            Ensure every label below exists, creating any that are missing:
+              gh label create "<name>" --color <hex> --description "<description>" --force
+
+            Fixed taxonomy (apply ONLY labels from this list, nothing else):
+              - type:bug            #d73a4a  "Something isn't working"
+              - type:enhancement    #a2eeef  "New feature or request"
+              - type:question       #d876e3  "Further information is requested"
+              - type:docs           #0075ca  "Documentation changes"
+              - priority:low        #c2e0c6  "Low priority"
+              - priority:medium     #fbca04  "Medium priority"
+              - priority:high       #b60205  "High priority"
+              - area:gameplay       #5319e7  "Core game logic (board, pieces, collision, scoring loop)"
+              - area:rendering      #1d76db  "Canvas drawing / visuals"
+              - area:input          #0e8a16  "Keyboard controls"
+              - area:ui             #fbca04  "Non-canvas UI elements"
+              - area:scoring        #c5def5  "Score, lines, level logic"
+              - status:needs-triage #ededed  "Not yet analyzed"
+              - status:needs-info   #fef2c0  "Missing info to reproduce or understand"
+
+            Selection rules:
+              - Exactly one `type:*` label.
+              - Exactly one `priority:*` label (best-effort judgment call).
+              - One or more `area:*` labels, whichever subsystems are actually
+                touched (skip if genuinely not applicable, e.g. a docs-only issue).
+              - `status:needs-info` if you cannot form a confident diagnosis
+                without more detail from the reporter; otherwise no status label
+                is needed once triaged.
+
+            Apply the final label set with:
+              gh issue edit ${{ github.event.issue.number }} --add-label "<label1>,<label2>,..."
+            Do not remove labels that a human maintainer added manually outside
+            this fixed taxonomy.
+
+            Keep everything concise. Do not modify any source code or open a
+            pull request — this task is triage-only.
